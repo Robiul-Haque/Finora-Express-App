@@ -141,6 +141,55 @@ export const createTransaction = catchAsync(async (req: Request, res: Response) 
     }
   }
 
+  // bKash limit checks for Cash Out (Daily: ৳30,000, Monthly: ৳200,000)
+  const isCashOutTx = validated.type === 'co' || validated.type === 'cash_out';
+  if (isCashOutTx) {
+    const DAILY_CASHOUT_LIMIT = 30000;
+    const MONTHLY_CASHOUT_LIMIT = 200000;
+
+    if (validated.amount > DAILY_CASHOUT_LIMIT) {
+      throw new AppError(`Amount exceeds daily cash out limit of ৳${DAILY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+    }
+
+    if (isTxToday) {
+      const startOfToday = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+      const endOfToday = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+
+      const todayCODocs = await TransactionModel.find({
+        accountId: validated.accountId,
+        type: { $in: ['co', 'cash_out'] },
+        date: { $gte: startOfToday, $lt: endOfToday },
+      }).select('amount').lean();
+
+      const todayCOTotal = todayCODocs.reduce((acc, doc) => acc + (doc.amount || 0), 0);
+      const remainingDailyCO = Math.max(0, DAILY_CASHOUT_LIMIT - todayCOTotal);
+
+      if (validated.amount > remainingDailyCO) {
+        throw new AppError(`Amount exceeds remaining daily cash out limit. Remaining today: ৳${remainingDailyCO.toLocaleString('en-US')}. Daily limit max is ৳${DAILY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+      }
+    }
+
+    if (isTxThisMonth) {
+      const startOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+      const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+
+      const monthCODocs = await TransactionModel.find({
+        accountId: validated.accountId,
+        type: { $in: ['co', 'cash_out'] },
+        date: { $gte: startOfMonth, $lt: endOfMonth },
+      }).select('amount').lean();
+
+      const monthCOTotal = monthCODocs.reduce((acc, doc) => acc + (doc.amount || 0), 0);
+      const remainingMonthlyCO = Math.max(0, MONTHLY_CASHOUT_LIMIT - monthCOTotal);
+
+      if (validated.amount > remainingMonthlyCO) {
+        throw new AppError(`Amount exceeds remaining monthly cash out limit. Remaining this month: ৳${remainingMonthlyCO.toLocaleString('en-US')}. Monthly limit max is ৳${MONTHLY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+      }
+    } else if (validated.amount > MONTHLY_CASHOUT_LIMIT) {
+      throw new AppError(`Amount exceeds maximum monthly cash out limit of ৳${MONTHLY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+    }
+  }
+
   const id = clientTxId;
 
   const profitDelta = validated.profit !== undefined && validated.profit > 0
@@ -221,6 +270,61 @@ export const updateTransaction = catchAsync(async (req: Request, res: Response) 
     ? validated.profit
     : (validated.margin !== undefined ? validated.margin : oldProfit);
   const newDeltas = calculateDeltas(newType, newAmount, newCost, newProfit);
+
+  // bKash limit checks for Cash Out on update
+  const isNewCashOut = newType === 'co' || newType === 'cash_out';
+  if (isNewCashOut) {
+    const DAILY_CASHOUT_LIMIT = 30000;
+    const MONTHLY_CASHOUT_LIMIT = 200000;
+
+    if (newAmount > DAILY_CASHOUT_LIMIT) {
+      throw new AppError(`Amount exceeds daily cash out limit of ৳${DAILY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+    }
+
+    const targetDate = validated.date ? new Date(validated.date) : existingTx.date;
+    const isUpdateTxToday = isSameDay(targetDate);
+    const isUpdateTxThisMonth = isSameMonth(targetDate);
+
+    if (isUpdateTxToday) {
+      const startOfToday = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate());
+      const endOfToday = new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate() + 1);
+
+      const todayCODocs = await TransactionModel.find({
+        _id: { $ne: existingTx._id },
+        accountId: existingTx.accountId,
+        type: { $in: ['co', 'cash_out'] },
+        date: { $gte: startOfToday, $lt: endOfToday },
+      }).select('amount').lean();
+
+      const todayCOTotal = todayCODocs.reduce((acc, doc) => acc + (doc.amount || 0), 0);
+      const remainingDailyCO = Math.max(0, DAILY_CASHOUT_LIMIT - todayCOTotal);
+
+      if (newAmount > remainingDailyCO) {
+        throw new AppError(`Amount exceeds remaining daily cash out limit. Remaining today: ৳${remainingDailyCO.toLocaleString('en-US')}. Daily limit max is ৳${DAILY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+      }
+    }
+
+    if (isUpdateTxThisMonth) {
+      const startOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth(), 1);
+      const endOfMonth = new Date(targetDate.getFullYear(), targetDate.getMonth() + 1, 1);
+
+      const monthCODocs = await TransactionModel.find({
+        _id: { $ne: existingTx._id },
+        accountId: existingTx.accountId,
+        type: { $in: ['co', 'cash_out'] },
+        date: { $gte: startOfMonth, $lt: endOfMonth },
+      }).select('amount').lean();
+
+      const monthCOTotal = monthCODocs.reduce((acc, doc) => acc + (doc.amount || 0), 0);
+      const remainingMonthlyCO = Math.max(0, MONTHLY_CASHOUT_LIMIT - monthCOTotal);
+
+      if (newAmount > remainingMonthlyCO) {
+        throw new AppError(`Amount exceeds remaining monthly cash out limit. Remaining this month: ৳${remainingMonthlyCO.toLocaleString('en-US')}. Monthly limit max is ৳${MONTHLY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+      }
+    } else if (newAmount > MONTHLY_CASHOUT_LIMIT) {
+      throw new AppError(`Amount exceeds maximum monthly cash out limit of ৳${MONTHLY_CASHOUT_LIMIT.toLocaleString('en-US')}.`, 400);
+    }
+  }
 
   // 3. Update transaction document fields
   if (validated.note !== undefined) existingTx.note = validated.note || undefined;

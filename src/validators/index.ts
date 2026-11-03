@@ -46,9 +46,8 @@ export const updateAccountSchema = z.object({
   highlightColor: z.string().optional().nullable(),
 });
 
-// Cash Out feature commented out for new transactions
 const allowedCreateTxTypes = [
-  // 'cash_out',
+  'cash_out',
   'cash_in',
   'send_money',
   'receive_money',
@@ -56,7 +55,7 @@ const allowedCreateTxTypes = [
   'adjustment',
   'recev',
   'sm',
-  // 'co',
+  'co',
   'send',
   'receive',
 ] as const;
@@ -83,7 +82,7 @@ export const createTransactionSchema = z.object({
   type: z.preprocess(
     (val) => (typeof val === 'string' ? normalizeTransactionType(val) : val),
     z.enum(allowedCreateTxTypes, {
-      errorMap: () => ({ message: 'Invalid transaction type. Allowed: Send Money, Receive Money, Adjustment' }),
+      errorMap: () => ({ message: 'Invalid transaction type. Allowed: Send Money, Receive Money, Cash Out, Adjustment' }),
     })
   ),
   amount: z.number().positive('Amount is required and must be greater than 0'),
